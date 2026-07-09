@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>AI 国际象棋陪练</title>
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            font-family: "Microsoft YaHei", Arial, sans-serif;
+            background: linear-gradient(135deg, #1f1c2c, #928dab);
+            color: #fff;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .top-bar {
+            height: 70px;
+            display: flex;
+            align-items: center;
+            gap: 15px;
+            padding: 0 30px;
+            background: rgba(0, 0, 0, 0.25);
+            border-bottom: 1px solid rgba(255, 255, 255, 0.15);
+        }
+
+        .back-btn, .send-btn {
+            border: none;
+            border-radius: 8px;
+            padding: 10px 18px;
+            background: #00c3ff;
+            color: white;
+            font-weight: bold;
+            cursor: pointer;
+            box-shadow: 0 0 12px rgba(0, 195, 255, 0.6);
+        }
+
+        .title {
+            font-size: 24px;
+            font-weight: bold;
+        }
+
+        .main {
+            flex: 1;
+            display: flex;
+            padding: 30px;
+            gap: 30px;
+            overflow: hidden;
+        }
+
+        .board-wrap {
+            width: 520px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        .board {
+            width: 480px;
+            height: 480px;
+            display: grid;
+            grid-template-columns: repeat(8, 1fr);
+            grid-template-rows: repeat(8, 1fr);
+            border: 4px solid rgba(255, 255, 255, 0.8);
+            box-shadow: 0 0 25px rgba(0, 0, 0, 0.45);
+        }
+
+        .cell {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 34px;
+            font-weight: bold;
+        }
+
+        .light {
+            background: #f0d9b5;
+            color: #333;
+        }
+
+        .dark {
+            background: #b58863;
+            color: #111;
+        }
+
+        .panel {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            gap: 18px;
+            min-width: 0;
+        }
+
+        .card {
+            background: rgba(255, 255, 255, 0.12);
+            border-radius: 14px;
+            padding: 18px;
+            box-shadow: 0 0 18px rgba(0, 0, 0, 0.25);
+        }
+
+        .input-row {
+            display: flex;
+            gap: 12px;
+        }
+
+        input, select {
+            padding: 12px;
+            border-radius: 8px;
+            border: 1px solid #ccc;
+            font-size: 15px;
+        }
+
+        #moveInput {
+            flex: 1;
+        }
+
+        .log {
+            flex: 1;
+            overflow-y: auto;
+            line-height: 1.7;
+            white-space: pre-wrap;
+        }
+
+        .hint {
+            color: #ddd;
+            font-size: 14px;
+        }
+
+        .move-item {
+            margin-bottom: 10px;
+            padding-bottom: 10px;
+            border-bottom: 1px solid rgba(255,255,255,0.15);
+        }
+    </style>
+</head>
+<body>
+    <div class="top-bar">
+        <button class="back-btn" onclick="window.location.href='/menu'">← 返回</button>
+        <div class="title">AI 国际象棋陪练</div>
+    </div>
+
+    <div class="main">
+        <div class="board-wrap">
+            <div class="board" id="board"></div>
+            <p class="hint">当前版本先用 UCI 走法输入，例如：e2e4、g1f3、b8c6</p>
+        </div>
+
+        <div class="panel">
+            <div class="card">
+                <h3>输入你的走法</h3>
+                <div class="input-row">
+                    <input id="moveInput" placeholder="请输入走法，例如 e2e4">
+                    <select id="modelType">
+                        <option value="1">阿里百炼</option>
+                        <option value="2">豆包</option>
+                    </select>
+                    <button class="send-btn" onclick="sendMove()">发送</button>
+                </div>
+                <p class="hint">第一版目标：把你的走法发给后端，让 AI 返回下一步建议和解释。</p>
+            </div>
+
+            <div class="card log" id="log">
+                <div class="move-item">系统：欢迎进入 AI 国际象棋陪练。请输入第一步走法，例如 e2e4。</div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const board = document.getElementById('board');
+        const logBox = document.getElementById('log');
+        const moves = [];
+
+        let initPieces = [
+            ['♜','♞','♝','♛','♚','♝','♞','♜'],
+            ['♟','♟','♟','♟','♟','♟','♟','♟'],
+            ['','','','','','','',''],
+            ['','','','','','','',''],
+            ['','','','','','','',''],
+            ['','','','','','','',''],
+            ['♙','♙','♙','♙','♙','♙','♙','♙'],
+            ['♖','♘','♗','♕','♔','♗','♘','♖']
+        ];
+
+        function renderBoard() {
+            board.innerHTML = '';
+            for (let r = 0; r < 8; r++) {
+                for (let c = 0; c < 8; c++) {
+                    const cell = document.createElement('div');
+                    cell.className = 'cell ' + ((r + c) % 2 === 0 ? 'light' : 'dark');
+                    cell.textContent = initPieces[r][c];
+                    board.appendChild(cell);
+                }
+            }
+        }
+
+        function appendLog(text) {
+            const div = document.createElement('div');
+            div.className = 'move-item';
+            div.textContent = text;
+            logBox.appendChild(div);
+            logBox.scrollTop = logBox.scrollHeight;
+        }
+
+
+        function posToIndex(pos) {
+            // UCI 坐标：e2、e4、g1
+            const file = pos.charCodeAt(0) - 'a'.charCodeAt(0);
+            const rank = parseInt(pos[1]);
+            const row = 8 - rank;
+            const col = file;
+            return { row, col };
+        }
+
+        function isValidUciMove(move) {
+            return /^[a-h][1-8][a-h][1-8][qrbn]?$/.test(move);
+        }
+
+        function applyMove(move) {
+            if (!isValidUciMove(move)) return false;
+
+            const from = posToIndex(move.substring(0, 2));
+            const to = posToIndex(move.substring(2, 4));
+
+            const piece = initPieces[from.row][from.col];
+            if (!piece) return false;
+
+            initPieces[to.row][to.col] = piece;
+            initPieces[from.row][from.col] = '';
+
+            renderBoard();
+            return true;
+        }
+
+        function extractUciMove(text) {
+            const match = text.match(/[a-h][1-8][a-h][1-8][qrbn]?/);
+            return match ? match[0] : '';
+        }
+
+        async function sendMove() {
+            const input = document.getElementById('moveInput');
+            const userMove = input.value.trim();
+            const modelType = document.getElementById('modelType').value;
+
+            if (!userMove) {
+                alert('请输入走法，例如 e2e4');
+                return;
+            }
+
+            moves.push(userMove);
+            appendLog('你：' + userMove);
+            applyMove(userMove);
+            input.value = '';
+
+            try {
+                const response = await fetch('/chess/move', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        move: userMove,
+                        moves: moves,
+                        modelType: modelType
+                    })
+                });
+
+                const data = await response.json();
+
+                if (data.success) {
+                    appendLog('AI：' + data.information);
+
+                    const aiMove = extractUciMove(data.information || '');
+                    if (aiMove) {
+                        moves.push(aiMove);
+                        applyMove(aiMove);
+                    }
+                } else {
+                    appendLog('系统：请求失败，' + (data.message || '未知错误'));
+                }
+            } catch (err) {
+                console.error(err);
+                appendLog('系统：无法连接 /chess/move 接口');
+            }
+        }
+
+        renderBoard();
+    </script>
+</body>
+</html>

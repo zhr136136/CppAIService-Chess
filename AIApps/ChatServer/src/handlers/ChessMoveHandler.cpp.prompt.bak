@@ -1,0 +1,101 @@
+#include "../../include/handlers/ChessMoveHandler.h"
+
+void ChessMoveHandler::handle(const http::HttpRequest& req, http::HttpResponse* resp)
+{
+    try
+    {
+        auto session = server_->getSessionManager()->getSession(req, resp);
+        LOG_INFO << "session->getValue(\"isLoggedIn\") = " << session->getValue("isLoggedIn");
+
+        if (session->getValue("isLoggedIn") != "true")
+        {
+            json errorResp;
+            errorResp["success"] = false;
+            errorResp["message"] = "Unauthorized";
+            std::string errorBody = errorResp.dump(4);
+
+            server_->packageResp(req.getVersion(), http::HttpResponse::k401Unauthorized,
+                                 "Unauthorized", true, "application/json",
+                                 errorBody.size(), errorBody, resp);
+            return;
+        }
+
+        json parsed = json::parse(req.getBody());
+
+        std::string userMove = parsed.contains("move") ? parsed["move"].get<std::string>() : "";
+        std::string modelType = parsed.contains("modelType") ? parsed["modelType"].get<std::string>() : "1";
+
+        std::vector<std::string> moves;
+        if (parsed.contains("moves") && parsed["moves"].is_array())
+        {
+            for (auto& item : parsed["moves"])
+            {
+                moves.push_back(item.get<std::string>());
+            }
+        }
+
+        if (userMove.empty())
+        {
+            json errorResp;
+            errorResp["success"] = false;
+            errorResp["message"] = "move is empty";
+            std::string errorBody = errorResp.dump(4);
+
+            resp->setStatusLine(req.getVersion(), http::HttpResponse::k400BadRequest, "Bad Request");
+            resp->setCloseConnection(true);
+            resp->setContentType("application/json");
+            resp->setContentLength(errorBody.size());
+            resp->setBody(errorBody);
+            return;
+        }
+
+        int userId = std::stoi(session->getValue("userId"));
+        std::string username = session->getValue("username");
+        std::string chessSessionId = "chess_" + std::to_string(userId);
+
+        std::string history;
+        for (size_t i = 0; i < moves.size(); ++i)
+        {
+            history += std::to_string(i + 1) + ". " + moves[i] + "\n";
+        }
+
+        std::string prompt =
+            "你现在是一名国际象棋陪练教练。"
+            "用户使用 UCI 格式输入走法，例如 e2e4、g1f3。"
+            "请根据目前走法历史，给出 AI 推荐的下一步走法，并做简短解释。"
+            "要求：\n"
+            "1. 先给出推荐走法，格式必须是 UCI，例如 e7e5。\n"
+            "2. 再用中文解释为什么这样走。\n"
+            "3. 不要输出太长，控制在 100 字以内。\n\n"
+            "当前走法历史：\n" + history +
+            "\n用户最新走法：" + userMove;
+
+        AIHelper helper;
+        std::string aiAnswer = helper.chat(userId, username, chessSessionId, prompt, modelType);
+
+        json successResp;
+        successResp["success"] = true;
+        successResp["information"] = aiAnswer;
+
+        std::string successBody = successResp.dump(4);
+
+        resp->setStatusLine(req.getVersion(), http::HttpResponse::k200Ok, "OK");
+        resp->setCloseConnection(false);
+        resp->setContentType("application/json");
+        resp->setContentLength(successBody.size());
+        resp->setBody(successBody);
+    }
+    catch (const std::exception& e)
+    {
+        json failureResp;
+        failureResp["success"] = false;
+        failureResp["message"] = e.what();
+        std::string failureBody = failureResp.dump(4);
+
+        resp->setStatusLine(req.getVersion(), http::HttpResponse::k400BadRequest, "Bad Request");
+        resp->setCloseConnection(true);
+        resp->setContentType("application/json");
+        resp->setContentLength(failureBody.size());
+        resp->setBody(failureBody);
+    }
+}
